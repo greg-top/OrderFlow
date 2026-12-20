@@ -12,6 +12,8 @@ from orders import (
     display_order_details,
     display_order_list,
     display_order_report,
+    cancel_order,
+    evaluate_order_cancellation,
     find_order_by_id,
     load_orders,
     save_orders,
@@ -36,6 +38,7 @@ def show_menu():
     print("3. Utwórz zamówienie")
     print("4. Zmień status zamówienia")
     print("5. Raport zamówień")
+    print("6. Anuluj zamówienie")
     print("0. Zakończ")
     print("-" * 44)
 
@@ -221,6 +224,36 @@ def handle_order_report():
     print()
 
 
+
+def handle_order_cancellation():
+    order_id = input("Podaj ID zamówienia: ").strip()
+    if not is_valid_identifier(order_id, "ORD"):
+        print("ID zamówienia powinno mieć format ORD-0001.\n")
+        return
+    orders = load_orders()
+    order = find_order_by_id(orders, order_id)
+    if order is None:
+        print(f"Nie znaleziono zamówienia o ID {order_id.upper()}.\n")
+        return
+    evaluation = evaluate_order_cancellation(order)
+    print(f'Zamówienie: {order["id"]} | Status: {order["status"]} | Płatność: {order["payment_method"]}')
+    if not evaluation["allowed"]:
+        print(f'{evaluation["reason"]}\n')
+        return
+    if evaluation["requires_refund_notice"]:
+        print("Uwaga: płatność CARD/TRANSFER — po anulowaniu wymagany jest ręczny zwrot środków.")
+    confirm = input("Czy na pewno anulować zamówienie? (t/n): ").strip().lower()
+    if confirm not in {"t", "tak", "y", "yes"}:
+        print("Anulowanie przerwane.\n")
+        return
+    try:
+        cancel_order(order)
+    except ValueError as error:
+        print(f"{error}\n")
+        return
+    save_orders(orders)
+    print(f'Zamówienie {order["id"]} zostało anulowane.\n')
+
 def main():
     actions = {
         "1": handle_order_list,
@@ -228,6 +261,7 @@ def main():
         "3": handle_order_creation,
         "4": handle_status_change,
         "5": handle_order_report,
+        "6": handle_order_cancellation,
     }
 
     while True:

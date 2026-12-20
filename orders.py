@@ -1,5 +1,7 @@
 """Podstawowe operacje na zamówieniach."""
 
+from datetime import datetime, timedelta
+
 from customers import get_customer_name
 from products import format_price
 from storage import load_json, save_json
@@ -19,6 +21,14 @@ KNOWN_ORDER_STATUSES = [
 MANAGEABLE_ORDER_STATUSES = ["NEW", "PAID", "PROCESSING", "SHIPPED", "DELIVERED"]
 PAYMENT_METHODS = ["CARD", "TRANSFER", "CASH_ON_DELIVERY"]
 DELIVERY_METHODS = ["COURIER", "PARCEL_LOCKER", "PICKUP_POINT", "STORE_PICKUP"]
+
+CANCELLATION_TIME_LIMITS_MINUTES = {
+    "NEW": None,
+    "PAID": 30,
+    "PROCESSING": 15,
+}
+BLOCKED_CANCELLATION_STATUSES = {"SHIPPED", "DELIVERED", "CANCELLED"}
+REFUND_REQUIRED_PAYMENT_METHODS = {"CARD", "TRANSFER"}
 
 
 def load_orders():
@@ -102,6 +112,65 @@ def change_order_status(order, new_status):
         raise ValueError("Statusu zamówienia anulowanego nie można zmienić.")
 
     order["status"] = normalized_status
+
+
+def _parse_created_at(created_at):
+    """Parsuje znacznik czasu ISO zamówienia do obiektu datetime."""
+    if isinstance(created_at, datetime):
+        return created_at
+    return datetime.fromisoformat(created_at)
+
+
+def evaluate_order_cancellation(order, now=None):
+    """Ocenia, czy zamówienie można anulować oraz czy wymaga ręcznego zwrotu."""
+    status = order["status"]
+    payment_method = order.get("payment_method")
+    requires_refund_notice = payment_method in REFUND_REQUIRED_PAYMENT_METHODS
+
+    if status in BLOCKED_CANCELLATION_STATUSES:
+        return {
+            "allowed": False,
+            "reason": f"Zamówienia o statusie {status} nie można anulować.",
+            "requires_refund_notice": requires_refund_notice,
+        }
+
+    if status not in CANCELLATION_TIME_LIMITS_MINUTES:
+        return {
+            "allowed": False,
+            "reason": f"Nieobsługiwany status zamówienia: {status}.",
+            "requires_refund_notice": requires_refund_notice,
+        }
+
+    limit_minutes = CANCELLATION_TIME_LIMITS_MINUTES[status]
+    if limit_minutes is not None:
+        current_time = now if now is not None else get_current_datetime()
+        created_at = _parse_created_at(order["created_at"])
+        elapsed = current_time - created_at
+        if elapsed > timedelta(minutes=limit_minutes):
+            return {
+                "allowed": False,
+                "reason": (
+                    f"Przekroczono limit czasu na anulowanie dla statusu {status} "
+                    f"(maks. {limit_minutes} min)."
+                ),
+                "requires_refund_notice": requires_refund_notice,
+            }
+
+    return {
+        "allowed": True,
+        "reason": None,
+        "requires_refund_notice": requires_refund_notice,
+    }
+
+
+def cancel_order(order, now=None):
+    """Anuluje zamówienie, jeśli spełnia reguły biznesowe."""
+    evaluation = evaluate_order_cancellation(order, now=now)
+    if not evaluation["allowed"]:
+        raise ValueError(evaluation["reason"])
+
+    order["status"] = "CANCELLED"
+    return evaluation
 
 
 def sort_orders_by_date(orders, descending=True):
